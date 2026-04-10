@@ -122,7 +122,7 @@ namespace VideoScheduler.Views
             _playerA.EncounteredError += MediaPlayer_EncounteredError;
             _playerB.EncounteredError += MediaPlayer_EncounteredError;
 
-            // РЕШЕНИЕ ПРОБЛЕМЫ С AVI: Устанавливаем громкость только когда файл реально начал играть
+            // Подписка остается, но сам метод теперь пустой (чтобы не перебивать звук)
             _playerA.Playing += MediaPlayer_Playing;
             _playerB.Playing += MediaPlayer_Playing;
 
@@ -133,23 +133,8 @@ namespace VideoScheduler.Views
         // Событие точной готовности аудио/видео
         private void MediaPlayer_Playing(object? sender, EventArgs e)
         {
-            if (sender is MediaPlayer player)
-            {
-                System.Windows.Application.Current.Dispatcher.Invoke(() =>
-                {
-                    bool isImage = _imageExtensions.Contains(Path.GetExtension(CurrentFilePath).ToLower());
-
-                    if (_useFade && !_isFirstStartDone && !isImage)
-                    {
-                        player.Volume = 0;
-                        _ = FadeVolumeAsync(player, 0, _targetVolume, 1500);
-                    }
-                    else
-                    {
-                        player.Volume = isImage ? 0 : _targetVolume;
-                    }
-                });
-            }
+            // Оставляем пустым. 
+            // Управление звуком перенесено в PlayCurrentIndexAsync для корректной работы с AVI.
         }
 
         private void MediaPlayer_EncounteredError(object? sender, EventArgs e)
@@ -171,10 +156,11 @@ namespace VideoScheduler.Views
             if (isImage) media.AddOption("image-duration=999999");
             if (_isLooping && _playlist.Count == 1 && !isImage) media.AddOption("input-repeat=65535");
 
-            // 1. Грузим файл в резервный (спрятанный) плеер
+            // 1. СНАЧАЛА ГЛУШИМ фоновый плеер, чтобы звук не накладывался при загрузке
+            BackgroundPlayer.Volume = 0;
             BackgroundPlayer.Play(media);
 
-            // 2. Ждем 300мс, чтобы плеер успел открыть файл и отрендерить первый кадр в фоне
+            // 2. Ждем 300мс. Для AVI это критически важно — даем время аудиодорожке прогрузиться!
             await Task.Delay(300);
 
             // 3. Выводим готовый фон на передний план, а старый прячем (без моргания!)
@@ -190,6 +176,37 @@ namespace VideoScheduler.Views
             // 5. Меняем их роли (фоновый стал активным)
             _isPlayerAActive = !_isPlayerAActive;
             _isFirstStartDone = true;
+
+            // ==========================================
+            // ОРИГИНАЛЬНЫЕ ПРОПОРЦИИ И ЧЕРНЫЕ ПОЛЯ
+            // ==========================================
+            // Устанавливая null, мы говорим плееру: "Впиши картинку целиком без искажений".
+            // Пустое пространство по краям (Letterbox) будет прозрачным для плеера, 
+            // и через него будет виден черный фон вашего окна (Background="Black").
+            ActivePlayer.AspectRatio = null;
+            ActivePlayer.CropGeometry = null;
+
+            // ==========================================
+            // БЕЗОПАСНАЯ ПОДАЧА ЗВУКА
+            // ==========================================
+            // Теперь аудиодорожка точно существует, можем безопасно менять громкость
+            if (!isImage)
+            {
+                if (_useFade)
+                {
+                    ActivePlayer.Volume = 0; // Начинаем с нуля
+                    _ = FadeVolumeAsync(ActivePlayer, 0, _targetVolume, 1500);
+                }
+                else
+                {
+                    ActivePlayer.Volume = _targetVolume;
+                }
+            }
+            else
+            {
+                // На всякий случай жестко глушим картинки
+                ActivePlayer.Volume = 0;
+            }
 
             if (isImage && _playlist.Count > 1 && _imageDurationSeconds > 0 && _autoPlayNext)
             {
